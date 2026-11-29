@@ -1,55 +1,36 @@
 import { computed, reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
+import {
+  fetchAihotJson,
+  type AihotReport,
+  type DailyIndexResponse,
+  type DailyReport,
+  type DailyResponse,
+  type HotTopic,
+  type HotTopicsResponse,
+  type MonthlyIndexResponse,
+  type MonthlyReport,
+  type MonthlyResponse,
+  type ReportKind,
+  type Story,
+  type StoryResponse,
+  type WeeklyIndexResponse,
+  type WeeklyReport,
+  type WeeklyResponse
+} from '@/api/aihot'
 
-export type CategoryKey = 'ai-models' | 'ai-products' | 'industry' | 'paper' | 'tip'
-
-export type AihotItem = {
-  id: string
-  title: string
-  title_en: string | null
-  url: string
-  source: string
-  publishedAt: string | null
-  summary: string | null
-  category: CategoryKey | null
-}
-
-type AihotItemsResponse = {
-  count: number
-  hasNext: boolean
-  nextCursor: string | null
-  items: AihotItem[]
-}
-
-export type DailySectionItem = {
-  title: string
-  summary: string | null
-  sourceUrl: string
-  sourceName: string
-}
-
-export type DailySection = {
-  label: string
-  items: DailySectionItem[]
-}
-
-export type DailyReport = {
-  date: string
-  generatedAt: string
-  windowStart: string
-  windowEnd: string
-  lead: {
-    title: string
-    leadParagraph: string
-  } | null
-  sections: DailySection[]
-  flashes: Array<{
-    title: string
-    sourceName: string
-    sourceUrl: string
-    publishedAt: string | null
-  }>
-}
+export type {
+  AihotReport,
+  DailyContentItem,
+  DailyFlash,
+  DailyReport,
+  DailySection,
+  HotTopic,
+  MonthlyReport,
+  ReportKind,
+  Story,
+  WeeklyReport
+} from '@/api/aihot'
 
 type ApiEnvelope<T> = {
   code: number
@@ -155,21 +136,6 @@ const hotApiBases = [
   'https://60s.mizhoubaobei.top',
   'https://api.cczo.cc/60s'
 ] as const
-
-const AIHOT_API_BASE = '/aihot-api'
-
-const createAihotApiUrl = (path: string, query?: Record<string, string | number>) => {
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`
-  const searchParams = new URLSearchParams()
-
-  Object.entries(query ?? {}).forEach(([key, value]) => {
-    searchParams.set(key, String(value))
-  })
-
-  const queryString = searchParams.toString()
-
-  return `${AIHOT_API_BASE}${normalizedPath}${queryString ? `?${queryString}` : ''}`
-}
 
 const shuffleArray = <T>(items: readonly T[]) => {
   const shuffled = [...items]
@@ -366,81 +332,257 @@ export const useHotStore = defineStore('hot', () => {
   }
 })
 
+type ReportArchiveEntry = {
+  key: string
+  label: string
+  title: string
+  generatedAt: string
+  url: string
+}
+
+type ReportState = {
+  report: AihotReport | null
+  archive: ReportArchiveEntry[]
+  loading: boolean
+  loadedKey: string | null
+  errorMessage: string
+}
+
+const reportConfigs: Record<ReportKind, { path: string; archiveLimit: number }> = {
+  daily: { path: '/dailies', archiveLimit: 30 },
+  weekly: { path: '/weeklies', archiveLimit: 12 },
+  monthly: { path: '/monthlies', archiveLimit: 12 }
+}
+
+const createReportState = (): ReportState => ({
+  report: null,
+  archive: [],
+  loading: false,
+  loadedKey: null,
+  errorMessage: ''
+})
+
+const formatMonthDay = (value: string) => {
+  const [, month = '', day = ''] = value.split('-')
+  return `${Number(month)}月${Number(day)}日`
+}
+
+const getReportKey = (report: AihotReport) => {
+  if ('date' in report) return report.date
+  if ('week' in report) return report.week
+  return report.month
+}
+
+const getPeriodLabel = (kind: ReportKind, key: string) => {
+  if (kind === 'weekly') {
+    const week = key.split('-W')[1]
+    return week ? `第 ${Number(week)} 周` : key
+  }
+
+  if (kind === 'monthly') {
+    const [year, month] = key.split('-')
+    return `${year} 年 ${Number(month)} 月`
+  }
+
+  return formatMonthDay(key)
+}
+
 export const useAihotStore = defineStore('aihot-content', () => {
-  const daily = ref<DailyReport | null>(null)
-  const dailyLoading = ref(false)
-  const dailyLoaded = ref(false)
-  const dailyErrorMessage = ref('')
+  const reports = reactive<Record<ReportKind, ReportState>>({
+    daily: createReportState(),
+    weekly: createReportState(),
+    monthly: createReportState()
+  })
 
-  const items = ref<AihotItem[]>([])
-  const itemsLoading = ref(false)
-  const itemsLoaded = ref(false)
-  const itemsErrorMessage = ref('')
+  const hotTopics = ref<HotTopic[]>([])
+  const hotTopicsLoading = ref(false)
+  const hotTopicsLoaded = ref(false)
+  const hotTopicsErrorMessage = ref('')
 
-  const loadDaily = async (force = false) => {
-    if (dailyLoading.value) return
-    if (dailyLoaded.value && !force) return
+  const selectedStoryPublicId = ref('')
+  const story = ref<Story | null>(null)
+  const storyLoading = ref(false)
+  const storyErrorMessage = ref('')
 
-    dailyLoading.value = true
-    dailyErrorMessage.value = ''
+  const loadReportArchive = async (kind: ReportKind, force = false) => {
+    const config = reportConfigs[kind]
+    const data = await fetchAihotJson<
+      DailyIndexResponse | WeeklyIndexResponse | MonthlyIndexResponse
+    >(
+      config.path,
+      { limit: config.archiveLimit, lang: 'zh' },
+      `${kind}-archive-${config.archiveLimit}-zh`,
+      { force }
+    )
+
+    if (data.schemaVersion !== 1 || !Array.isArray(data.items)) {
+      throw new Error(`${kind} 报告归档响应格式不兼容`)
+    }
+
+    if (kind === 'daily') {
+      return (data as DailyIndexResponse).items.map<ReportArchiveEntry>((item) => ({
+        key: item.date,
+        label: getPeriodLabel(kind, item.date),
+        title: item.leadTitle ?? '暂无头条',
+        generatedAt: item.generatedAt,
+        url: item.links.aihot
+      }))
+    }
+
+    if (kind === 'weekly') {
+      return (data as WeeklyIndexResponse).items.map<ReportArchiveEntry>((item) => ({
+        key: item.week,
+        label: getPeriodLabel(kind, item.week),
+        title: item.headline ?? '暂无头条',
+        generatedAt: item.generatedAt,
+        url: item.links.aihot
+      }))
+    }
+
+    return (data as MonthlyIndexResponse).items.map<ReportArchiveEntry>((item) => ({
+      key: item.month,
+      label: getPeriodLabel(kind, item.month),
+      title: item.headline ?? '暂无头条',
+      generatedAt: item.generatedAt,
+      url: item.links.aihot
+    }))
+  }
+
+  const loadReport = async (kind: ReportKind, reportKey: string | null = null, force = false) => {
+    const state = reports[kind]
+    const requestedKey = reportKey ?? 'latest'
+
+    if (state.loading) return
+    if (!force && state.report && (requestedKey === 'latest' || state.loadedKey === requestedKey)) return
+
+    const config = reportConfigs[kind]
+    const endpoint = reportKey
+      ? `${config.path}/${encodeURIComponent(reportKey)}`
+      : `${config.path}/latest`
+
+    state.loading = true
+    state.errorMessage = ''
+
+    const reportRequest = fetchAihotJson<DailyResponse | WeeklyResponse | MonthlyResponse>(
+      endpoint,
+      { lang: 'zh' },
+      `${kind}-${requestedKey}-zh`,
+      { force }
+    )
+    const archiveRequest = state.archive.length
+      ? Promise.resolve(state.archive)
+      : loadReportArchive(kind, force)
+
+    const [reportResult, archiveResult] = await Promise.allSettled([reportRequest, archiveRequest])
 
     try {
-      const response = await fetch(createAihotApiUrl('/daily'))
-      if (!response.ok) throw new Error(`日报请求失败: ${response.status}`)
+      if (reportResult.status === 'rejected') throw reportResult.reason
 
-      daily.value = await response.json() as DailyReport
-      dailyLoaded.value = true
+      const response = reportResult.value
+      const report = response.report as AihotReport
+
+      if (response.schemaVersion !== 1 || !report) {
+        throw new Error('AIHOT 报告响应格式不兼容')
+      }
+
+      state.report = report
+      state.loadedKey = getReportKey(report)
+
+      if (archiveResult.status === 'fulfilled') {
+        state.archive = archiveResult.value
+      }
     } catch (error) {
-      dailyErrorMessage.value = error instanceof Error ? error.message : 'AI HOT 数据加载失败'
+      state.errorMessage = error instanceof Error ? error.message : 'AIHOT 报告加载失败'
 
-      if (!dailyLoaded.value) {
-        daily.value = null
+      if (!state.report) {
+        state.report = null
       }
     } finally {
-      dailyLoading.value = false
+      state.loading = false
     }
   }
 
-  const loadItems = async (force = false) => {
-    if (itemsLoading.value) return
-    if (itemsLoaded.value && !force) return
+  const loadHotTopics = async (force = false) => {
+    if (hotTopicsLoading.value) return
+    if (hotTopicsLoaded.value && !force) return
 
-    itemsLoading.value = true
-    itemsErrorMessage.value = ''
+    hotTopicsLoading.value = true
+    hotTopicsErrorMessage.value = ''
 
     try {
-      const response = await fetch(createAihotApiUrl('/items', { mode: 'selected', take: 30 }))
-      if (!response.ok) throw new Error(`动态请求失败: ${response.status}`)
+      const response = await fetchAihotJson<HotTopicsResponse>(
+        '/hot-topics',
+        { lang: 'zh' },
+        'hot-topics-zh',
+        { force }
+      )
 
-      const data = await response.json() as AihotItemsResponse
-      items.value = data.items
-      itemsLoaded.value = true
+      if (response.schemaVersion !== 1 || !Array.isArray(response.items)) {
+        throw new Error('AIHOT 热榜响应格式不兼容')
+      }
+
+      hotTopics.value = response.items
+      hotTopicsLoaded.value = true
     } catch (error) {
-      itemsErrorMessage.value = error instanceof Error ? error.message : 'AI HOT 动态加载失败'
+      hotTopicsErrorMessage.value = error instanceof Error ? error.message : 'AIHOT 热榜加载失败'
 
-      if (!itemsLoaded.value) {
-        items.value = []
+      if (!hotTopicsLoaded.value) {
+        hotTopics.value = []
       }
     } finally {
-      itemsLoading.value = false
+      hotTopicsLoading.value = false
+    }
+  }
+
+  const loadStory = async (publicId: string, force = false) => {
+    if (!publicId || storyLoading.value) return
+    if (!force && story.value?.publicId === publicId) return
+
+    selectedStoryPublicId.value = publicId
+    storyLoading.value = true
+    storyErrorMessage.value = ''
+
+    if (story.value?.publicId !== publicId) {
+      story.value = null
+    }
+
+    try {
+      const response = await fetchAihotJson<StoryResponse>(
+        `/stories/${encodeURIComponent(publicId)}`,
+        { lang: 'zh' },
+        `story-${publicId}-zh`,
+        { force }
+      )
+
+      if (response.schemaVersion !== 1 || !response.story) {
+        throw new Error('AIHOT 事件响应格式不兼容')
+      }
+
+      story.value = response.story
+    } catch (error) {
+      storyErrorMessage.value = error instanceof Error ? error.message : 'AIHOT 事件详情加载失败'
+    } finally {
+      storyLoading.value = false
     }
   }
 
   const preloadAihot = async (force = false) => {
-    await Promise.allSettled([loadDaily(force), loadItems(force)])
+    await Promise.allSettled([loadReport('daily', null, force), loadHotTopics(force)])
   }
 
   return {
-    daily,
-    dailyLoading,
-    dailyLoaded,
-    dailyErrorMessage,
-    items,
-    itemsLoading,
-    itemsLoaded,
-    itemsErrorMessage,
-    loadDaily,
-    loadItems,
+    reports,
+    hotTopics,
+    hotTopicsLoading,
+    hotTopicsLoaded,
+    hotTopicsErrorMessage,
+    selectedStoryPublicId,
+    story,
+    storyLoading,
+    storyErrorMessage,
+    loadReport,
+    loadHotTopics,
+    loadStory,
     preloadAihot
   }
 })

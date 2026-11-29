@@ -1,5 +1,5 @@
-const AIHOT_ORIGIN = 'https://aihot.virxact.com'
-const AIHOT_PUBLIC_PREFIX = '/api/public'
+const AIHOT_ORIGIN = 'https://aihot.news'
+const AIHOT_API_PREFIX = '/api/v1'
 const AIHOT_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
 const createUpstreamUrl = (requestUrl, pathParam) => {
@@ -11,16 +11,18 @@ const createUpstreamUrl = (requestUrl, pathParam) => {
       : ''
   const normalizedPath = path ? `/${path.replace(/^\/+/, '')}` : ''
 
-  return new URL(`${AIHOT_PUBLIC_PREFIX}${normalizedPath}${incomingUrl.search}`, AIHOT_ORIGIN)
+  return new URL(`${AIHOT_API_PREFIX}${normalizedPath}${incomingUrl.search}`, AIHOT_ORIGIN)
 }
 
 const createProxyHeaders = (request) => {
   const headers = new Headers()
   const accept = request.headers.get('accept')
   const ifNoneMatch = request.headers.get('if-none-match')
+  const ifModifiedSince = request.headers.get('if-modified-since')
 
   if (accept) headers.set('Accept', accept)
   if (ifNoneMatch) headers.set('If-None-Match', ifNoneMatch)
+  if (ifModifiedSince) headers.set('If-Modified-Since', ifModifiedSince)
 
   headers.set('User-Agent', AIHOT_USER_AGENT)
   return headers

@@ -25,7 +25,7 @@ PolarStart 现在不再只是一个简单的搜索首页，而是一个带顶部
 ## 预览亮点
 
 ```text
-首页搜索 / Bing 壁纸 / 全网热点 / IT 动态 / AI 日报 / AI 动态
+首页搜索 / Bing 壁纸 / 全网热点 / IT 动态 / AI 报告 / AI 热榜
 ```
 
 ## 主要特性
@@ -39,14 +39,14 @@ PolarStart 现在不再只是一个简单的搜索首页，而是一个带顶部
   - `首页`
   - `全网热点`
   - `IT 动态`
-  - `AI 日报`
-  - `AI 动态`
+  - `AI 报告`
+  - `AI 热榜`
 - 主题与显示
   - 浅色 / 深色模式切换
   - Bing 壁纸开关状态持久化
   - 统一的透明模糊磨砂风格导航与浮层
 - 数据接入
-  - AI HOT：日报与 AI 动态
+  - AIHOT：日报、周报、月报与 Top 10 热榜
   - 60s API：全网热点、IT 动态
   - 60s 多实例随机兜底，请求失败时自动切换其他实例
 - 状态管理
@@ -78,13 +78,13 @@ PolarStart 现在不再只是一个简单的搜索首页，而是一个带顶部
 
 基于 60s API 的实时 IT 资讯流，当前来源为 IT 之家。
 
-### AI 日报
+### AI 报告
 
-基于 AI HOT 的日报接口，支持分类切换查看。
+基于 AIHOT Public API v1 获取日报、周报和月报，支持周期切换、往期归档、分类内容和快讯。
 
-### AI 动态
+### AI 热榜
 
-基于 AI HOT 的精选动态流，采用资讯列表样式展示。
+基于 AIHOT Public API v1 获取 Top 10 热门事件，展示来源覆盖、讨论信号、事件摘要和报道时间线。
 
 ## 技术栈
 
@@ -101,15 +101,27 @@ PolarStart 现在不再只是一个简单的搜索首页，而是一个带顶部
 
 | 数据 | 用途 | 方式 |
 | --- | --- | --- |
-| AI HOT | AI 日报、AI 动态 | 同源 `/aihot-api` 代理 |
+| AIHOT | AI 报告（日报、周报、月报）、AI 热榜 | 同源 `/aihot-api` 代理到 Public API v1 |
 | 60s API | 全网热点、IT 动态 | 公网实例直连 + 随机兜底 |
 | Bing 每日壁纸 | 首页背景 | `https://bing.ee123.net/img/` |
 
-### AI HOT
+### AIHOT
 
-- 本地开发: Vite 代理 `/aihot-api` -> `https://aihot.virxact.com/api/public`
-- Cloudflare Pages: Functions 代理 `/aihot-api/*` -> `https://aihot.virxact.com/api/public/*`
-- 代理请求会附带浏览器风格 `User-Agent`
+- 接口文档: `https://aihot.news/openapi-v1.json`
+- 本地开发: Vite 代理 `/aihot-api` -> `https://aihot.news/api/v1`
+- Cloudflare Pages: Functions 代理 `/aihot-api/*` -> `https://aihot.news/api/v1/*`
+- 代理请求会携带压缩协商、条件请求头和浏览器风格 `User-Agent`
+
+当前使用的接口：
+
+- 日报、周报、月报: `GET /api/v1/dailies/latest`、`GET /api/v1/weeklies/latest`、`GET /api/v1/monthlies/latest`
+- 往期归档: `GET /api/v1/dailies`、`GET /api/v1/weeklies`、`GET /api/v1/monthlies`
+- AI 热榜: `GET /api/v1/hot-topics`
+- 事件时间线: `GET /api/v1/stories/{publicId}`
+
+AIHOT OpenAPI 还公开了近期条目列表与搜索、`selected` 增量快照/变更、Codex/Antigravity/Claude/Grok Bot 重置事件，以及对应的 Agent Markdown 版本；这些能力目前未接入 PolarStart 页面。
+
+前端会根据响应中的 `Cache-Control` 和 `ETag` 使用会话级缓存，并以 `If-None-Match` 发起条件请求。接口使用范围和授权条件以 [AIHOT 使用规则](https://aihot.news/terms) 为准。
 
 ### 60s API
 
@@ -136,6 +148,8 @@ PolarStart 现在不再只是一个简单的搜索首页，而是一个带顶部
 src/
   App.vue
   main.ts
+  api/
+    aihot.ts
   assets/
     main.css
   components/
@@ -193,7 +207,7 @@ npm run preview
 
 项目包含两个和 Cloudflare Pages 相关的文件:
 
-- `functions/aihot-api/[[path]].js`: 代理 AI HOT 请求,解决生产环境直连失败问题
+- `functions/aihot-api/[[path]].js`: 代理 AIHOT Public API v1 请求
 - `public/_redirects`: 保留 `/aihot-api/*` 代理路径,并处理 Vue Router history 模式的页面刷新回退
 
 ## 当前快捷入口
@@ -210,7 +224,7 @@ npm run preview
 ## 说明
 
 - Bing 壁纸默认开启
-- AI HOT 页面通过同源 `/aihot-api` 访问,本地与 Cloudflare 部署保持一致
+- AIHOT 页面通过同源 `/aihot-api` 访问，本地与 Cloudflare 部署保持一致
 - 60s API 使用公网实例直连
 
 ## License

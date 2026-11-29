@@ -7,9 +7,9 @@ import AihotItemsView from '@/views/AihotItemsView.vue'
 
 const SITE_URL = 'https://s.qgming.com'
 const SITE_NAME = 'PolarStart'
-const DEFAULT_TITLE = `${SITE_NAME} - 搜索起始页、全网热点与 AI 日报`
+const DEFAULT_TITLE = `${SITE_NAME} - 搜索起始页、全网热点与 AI 报告`
 const DEFAULT_DESCRIPTION =
-  'PolarStart 是一个轻量信息起始页，聚合首页搜索、Bing 每日壁纸、全网热点、IT 动态、AI 日报和 AI 动态，快速浏览每日热门资讯。'
+  'PolarStart 是一个轻量信息起始页，聚合首页搜索、Bing 每日壁纸、全网热点、IT 动态、AI 报告和 AI 热榜，快速浏览每日热门资讯。'
 
 const routeMeta = {
   home: {
@@ -25,12 +25,12 @@ const routeMeta = {
     description: '聚合 IT 之家等科技资讯来源，浏览最新互联网、数码、软件和科技行业动态。'
   },
   aihotDaily: {
-    title: `AI 日报 - ${SITE_NAME}`,
-    description: '每日 AI 热点聚合，覆盖大模型、AI 产品、行业动态、论文和实用技巧。'
+    title: `AI 报告 - ${SITE_NAME}`,
+    description: '浏览 AIHOT 最新日报、周报和月报，追踪 AI 行业动态、模型发布、产品更新与长期趋势。'
   },
   aiNews: {
-    title: `AI 动态 - ${SITE_NAME}`,
-    description: '精选 AI 行业动态与热门资讯，持续关注人工智能、大模型和产品更新。'
+    title: `AI 热榜 - ${SITE_NAME}`,
+    description: 'AIHOT Top 10 多来源热门事件，查看热点排名、来源覆盖、讨论热度和事件时间线。'
   }
 } as const
 
@@ -67,13 +67,14 @@ const router = createRouter({
     },
     {
       path: '/aihot',
-      name: 'aihot-daily',
+      name: 'aihot-reports',
       component: AihotView,
       meta: routeMeta.aihotDaily
     },
     {
       path: '/ainews',
-      name: 'ainews',
+      alias: '/ai-hot',
+      name: 'ai-hot',
       component: AihotItemsView,
       meta: routeMeta.aiNews
     }

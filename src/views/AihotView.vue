@@ -1,40 +1,167 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { AlertCircle, Newspaper, RefreshCw } from '@lucide/vue'
+import {
+  AlertCircle,
+  CalendarDays,
+  CalendarRange,
+  CalendarSearch,
+  ExternalLink,
+  Newspaper,
+  RefreshCw,
+  Sparkles,
+  Zap
+} from '@lucide/vue'
+import {
+  AIHOT_WEBSITE_URL,
+  aihotReportKinds,
+  type DailyReport,
+  type MonthlyReport,
+  type PeriodReport,
+  type ReportKind,
+  type WeeklyReport
+} from '@/api/aihot'
 import { useAihotStore } from '@/stores/content'
 
 const aihotStore = useAihotStore()
+const activeKind = ref<ReportKind>('daily')
 const activeSectionLabel = ref('')
 
+const reportKindIcons = {
+  daily: CalendarDays,
+  weekly: CalendarRange,
+  monthly: CalendarSearch
+}
+
+const reportState = computed(() => aihotStore.reports[activeKind.value])
+const report = computed(() => reportState.value.report)
+const dailyReport = computed<DailyReport | null>(() => {
+  return activeKind.value === 'daily' ? report.value as DailyReport : null
+})
+const weeklyReport = computed<WeeklyReport | null>(() => {
+  return activeKind.value === 'weekly' ? report.value as WeeklyReport : null
+})
+const monthlyReport = computed<MonthlyReport | null>(() => {
+  return activeKind.value === 'monthly' ? report.value as MonthlyReport : null
+})
+const periodReport = computed<PeriodReport | null>(() => {
+  return weeklyReport.value ?? monthlyReport.value
+})
+
 const featuredSections = computed(() => {
-  return aihotStore.daily?.sections.filter((section) => section.items.length > 0) ?? []
+  return report.value?.sections.filter((section) => section.items.length > 0) ?? []
+})
+
+const highlights = computed(() => dailyReport.value?.highlights ?? [])
+const flashes = computed(() => dailyReport.value?.flashes ?? [])
+const hasReportContent = computed(() => {
+  return highlights.value.length > 0 || featuredSections.value.length > 0 || flashes.value.length > 0
 })
 
 const activeSection = computed(() => {
-  return featuredSections.value.find((section) => section.label === activeSectionLabel.value) ?? featuredSections.value[0]
+  return featuredSections.value.find((section) => section.label === activeSectionLabel.value)
+    ?? featuredSections.value[0]
+})
+
+const activeKindLabel = computed(() => {
+  return aihotReportKinds.find((kind) => kind.value === activeKind.value)?.label ?? '报告'
 })
 
 const leadTitle = computed(() => {
-  return aihotStore.daily?.lead?.title ?? aihotStore.daily?.sections.find((section) => section.items.length > 0)?.items[0]?.title ?? '今日 AI 热点'
+  if (activeKind.value === 'daily') {
+    return dailyReport.value?.lead?.title
+      ?? featuredSections.value[0]?.items[0]?.title
+      ?? '本期暂无头条'
+  }
+
+  return periodReport.value?.headline ?? featuredSections.value[0]?.items[0]?.title ?? '本期暂无头条'
 })
 
 const leadParagraph = computed(() => {
-  return aihotStore.daily?.lead?.leadParagraph
-    ?? aihotStore.daily?.sections.find((section) => section.items.length > 0)?.items[0]?.summary
-    ?? '来自 AI HOT 的精选 AI 动态、模型发布、产品更新和行业观察。'
+  if (activeKind.value === 'daily') {
+    return dailyReport.value?.lead?.leadParagraph
+      ?? featuredSections.value[0]?.items[0]?.summary
+      ?? '来自 AIHOT 的精选 AI 进展与行业观察。'
+  }
+
+  return periodReport.value?.overview ?? 'AIHOT 已将本周期的重要内容整理为专题报告。'
 })
 
-const formatDay = (value: string | undefined) => {
-  if (!value) return '最新日报'
+const formatDay = (value: string) => {
   return new Intl.DateTimeFormat('zh-CN', {
     month: 'long',
     day: 'numeric',
     weekday: 'long'
-  }).format(new Date(`${value}T00:00:00Z`))
+  }).format(new Date(`${value}T00:00:00+08:00`))
 }
 
-const fetchAihot = async () => {
-  await aihotStore.loadDaily(true)
+const formatShortDay = (value: string) => {
+  return new Intl.DateTimeFormat('zh-CN', {
+    month: 'short',
+    day: 'numeric'
+  }).format(new Date(`${value}T00:00:00+08:00`))
+}
+
+const formatReportDate = () => {
+  if (activeKind.value === 'daily' && dailyReport.value) {
+    return formatDay(dailyReport.value.date)
+  }
+
+  if (activeKind.value === 'weekly' && weeklyReport.value) {
+    const start = weeklyReport.value.periodStart ? formatShortDay(weeklyReport.value.periodStart) : '周期开始'
+    const end = weeklyReport.value.periodEnd ? formatShortDay(weeklyReport.value.periodEnd) : '周期结束'
+    return `${start} – ${end} · ${weeklyReport.value.week}`
+  }
+
+  if (activeKind.value === 'monthly' && monthlyReport.value) {
+    const [year, month] = monthlyReport.value.month.split('-')
+    return `${year} 年 ${Number(month)} 月`
+  }
+
+  return `最新${activeKindLabel.value}`
+}
+
+const formatTime = (value: string) => {
+  return new Intl.DateTimeFormat('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit'
+  }).format(new Date(value))
+}
+
+const formatPublishedAt = (value: string | null | undefined) => {
+  if (!value) return ''
+  return new Intl.DateTimeFormat('zh-CN', {
+    month: 'short',
+    day: 'numeric'
+  }).format(new Date(value))
+}
+
+const currentReportKey = computed(() => {
+  if (!report.value) return ''
+  if ('date' in report.value) return report.value.date
+  if ('week' in report.value) return report.value.week
+  return report.value.month
+})
+
+const reportHref = computed(() => report.value?.links.aihot ?? AIHOT_WEBSITE_URL)
+
+const selectReportKind = async (kind: ReportKind) => {
+  if (activeKind.value === kind) return
+
+  activeKind.value = kind
+  if (!aihotStore.reports[kind].report) {
+    await aihotStore.loadReport(kind)
+  }
+}
+
+const selectArchivedReport = async (event: Event) => {
+  const key = (event.target as HTMLSelectElement).value
+  if (!key || key === currentReportKey.value) return
+
+  await aihotStore.loadReport(activeKind.value, key)
+}
+
+const refreshReport = async () => {
+  await aihotStore.loadReport(activeKind.value, currentReportKey.value || null, true)
 }
 
 watch(featuredSections, (sections) => {
@@ -50,41 +177,123 @@ watch(featuredSections, (sections) => {
 </script>
 
 <template>
-  <main class="hot-shell">
-    <section class="hot-layout">
-      <header class="hot-hero">
-        <div class="hero-copy">
-          <h1>AI 日报</h1>
+  <main class="report-shell">
+    <section class="report-layout">
+      <header class="report-hero">
+        <div>
+          <span class="eyebrow"><Sparkles :size="14" :stroke-width="2.3" />AIHOT 情报档案</span>
+          <h1>AI 报告</h1>
+          <p>日报追踪当下，周报梳理主线，月报回看趋势。</p>
         </div>
 
-        <button class="refresh-button" type="button" :disabled="aihotStore.dailyLoading" @click="fetchAihot">
-          <RefreshCw :class="{ spinning: aihotStore.dailyLoading }" :size="16" :stroke-width="2.3" />
-          <span>刷新</span>
-        </button>
+        <div class="hero-actions">
+          <a class="source-link" :href="AIHOT_WEBSITE_URL" target="_blank" rel="noopener noreferrer">
+            <Sparkles :size="16" :stroke-width="2.3" />
+            <span>AIHOT</span>
+            <ExternalLink :size="13" :stroke-width="2.3" />
+          </a>
+
+          <button class="refresh-button" type="button" :disabled="reportState.loading" @click="refreshReport">
+            <RefreshCw :class="{ spinning: reportState.loading }" :size="16" :stroke-width="2.3" />
+            <span>刷新</span>
+          </button>
+        </div>
       </header>
 
-      <div v-if="aihotStore.dailyErrorMessage" class="state-card error-card">
+      <nav class="report-kinds" role="tablist" aria-label="报告周期">
+        <button
+          v-for="kind in aihotReportKinds"
+          :key="kind.value"
+          class="report-kind"
+          :class="{ active: activeKind === kind.value }"
+          type="button"
+          role="tab"
+          :aria-selected="activeKind === kind.value"
+          @click="selectReportKind(kind.value)"
+        >
+          <component :is="reportKindIcons[kind.value]" :size="17" :stroke-width="2.2" />
+          <span>{{ kind.label }}</span>
+          <small>{{ kind.value === 'daily' ? '每日 08:00' : kind.value === 'weekly' ? '每周一' : '每月初' }}</small>
+        </button>
+      </nav>
+
+      <div v-if="reportState.report && reportState.archive.length" class="report-toolbar">
+        <label>
+          <span>选择期次</span>
+          <select :value="currentReportKey" @change="selectArchivedReport">
+            <option v-for="entry in reportState.archive" :key="entry.key" :value="entry.key">
+              {{ entry.label }} · {{ entry.title }}
+            </option>
+          </select>
+        </label>
+
+        <a :href="reportHref" target="_blank" rel="noopener noreferrer">
+          在 AIHOT 阅读
+          <ExternalLink :size="13" :stroke-width="2.3" />
+        </a>
+      </div>
+
+      <div v-if="reportState.errorMessage" class="state-card error-card">
         <AlertCircle :size="18" :stroke-width="2.3" />
-        <span>{{ aihotStore.dailyErrorMessage }}</span>
+        <span>{{ reportState.errorMessage }}</span>
       </div>
 
-      <div v-else-if="aihotStore.dailyLoading && !aihotStore.dailyLoaded" class="state-card">
+      <div v-else-if="reportState.loading && !reportState.report" class="state-card">
         <RefreshCw class="spinning" :size="18" :stroke-width="2.3" />
-        <span>正在读取 AI HOT 最新内容</span>
+        <span>正在读取 AIHOT {{ activeKindLabel }}</span>
       </div>
 
-      <template v-else>
-        <section class="daily-card">
-          <div class="daily-meta">
-            <span class="daily-icon"><Newspaper :size="18" :stroke-width="2.3" /></span>
-            <span>{{ formatDay(aihotStore.daily?.date) }}</span>
+      <template v-else-if="report">
+        <section class="report-cover">
+          <div class="cover-meta">
+            <span class="cover-icon">
+              <component :is="reportKindIcons[activeKind]" :size="18" :stroke-width="2.3" />
+            </span>
+            <span>{{ activeKindLabel }}</span>
+            <span class="meta-separator"></span>
+            <span>{{ formatReportDate() }}</span>
           </div>
+
           <h2>{{ leadTitle }}</h2>
           <p>{{ leadParagraph }}</p>
         </section>
 
-        <section class="section-browser" aria-label="AI HOT 日报分类">
-          <div class="section-tabs" role="tablist" aria-label="日报分类">
+        <section v-if="highlights.length" class="report-section highlights" aria-labelledby="highlights-title">
+          <div class="section-heading">
+            <div>
+              <span class="section-kicker"><Sparkles :size="14" />今日看点</span>
+              <h2 id="highlights-title">值得先读的 AI 进展</h2>
+            </div>
+            <span>{{ highlights.length }} 条</span>
+          </div>
+
+          <div class="highlight-grid">
+            <a
+              v-for="(item, index) in highlights"
+              :key="item.id ?? item.links.original"
+              class="highlight-card"
+              :href="item.links.original"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="highlight-index">{{ String(index + 1).padStart(2, '0') }}</span>
+              <strong>{{ item.title }}</strong>
+              <p v-if="item.summary">{{ item.summary }}</p>
+              <span class="item-source">{{ item.source.name }}</span>
+            </a>
+          </div>
+        </section>
+
+        <section v-if="featuredSections.length" class="report-section" aria-label="报告章节">
+          <div class="section-heading">
+            <div>
+              <span class="section-kicker"><Newspaper :size="14" />专题阅读</span>
+              <h2>{{ activeKind === 'daily' ? '按领域浏览' : '本期核心议题' }}</h2>
+            </div>
+            <span>{{ featuredSections.length }} 个章节</span>
+          </div>
+
+          <div class="section-tabs" role="tablist" aria-label="报告章节">
             <button
               v-for="section in featuredSections"
               :key="section.label"
@@ -101,44 +310,91 @@ watch(featuredSections, (sections) => {
           </div>
 
           <article v-if="activeSection" class="section-panel">
-            <div class="daily-grid">
+            <p v-if="activeSection.summary" class="section-summary">{{ activeSection.summary }}</p>
+
+            <div class="article-grid">
               <a
                 v-for="item in activeSection.items"
-                :key="item.sourceUrl"
-                class="daily-card-link"
-                :href="item.sourceUrl"
+                :key="item.id ?? item.links.original"
+                class="article-card"
+                :href="item.links.original"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <div class="daily-card-head">
+                <div class="article-topline">
                   <span class="category-pill">{{ activeSection.label }}</span>
+                  <time v-if="item.publishedAt" :datetime="item.publishedAt">
+                    {{ formatPublishedAt(item.publishedAt) }}
+                  </time>
                 </div>
                 <strong>{{ item.title }}</strong>
                 <p v-if="item.summary">{{ item.summary }}</p>
-                <span class="source-name">{{ item.sourceName }}</span>
+                <span class="item-source">{{ item.source.name }}</span>
               </a>
             </div>
           </article>
         </section>
+
+        <section v-if="flashes.length" class="report-section" aria-labelledby="flashes-title">
+          <div class="section-heading">
+            <div>
+              <span class="section-kicker"><Zap :size="14" />快讯</span>
+              <h2 id="flashes-title">刚刚发生</h2>
+            </div>
+            <span>{{ flashes.length }} 条</span>
+          </div>
+
+          <div class="flash-list">
+            <a
+              v-for="item in flashes"
+              :key="item.id ?? item.links.original"
+              class="flash-row"
+              :href="item.links.original"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <time :datetime="item.publishedAt">{{ formatTime(item.publishedAt) }}</time>
+              <strong>{{ item.title }}</strong>
+              <span>{{ item.source.name }}</span>
+              <ExternalLink :size="14" :stroke-width="2.3" aria-hidden="true" />
+            </a>
+          </div>
+        </section>
+
+        <div v-if="!hasReportContent" class="state-card">
+          <Newspaper :size="18" :stroke-width="2.3" />
+          <span>本期报告暂时没有新增内容</span>
+        </div>
+
+        <footer class="attribution">
+          <span>报告内容由</span>
+          <a :href="report.attribution?.url ?? reportHref" target="_blank" rel="noopener noreferrer">
+            {{ report.attribution?.name ?? 'AIHOT' }}
+          </a>
+          <span>提供</span>
+          <a href="https://aihot.news/terms" target="_blank" rel="noopener noreferrer">使用规则</a>
+        </footer>
       </template>
     </section>
   </main>
 </template>
 
 <style scoped>
-.hot-shell {
+.report-shell {
   min-height: 100vh;
-  background: var(--app-bg);
+  background:
+    radial-gradient(circle at 15% 8%, rgba(89, 184, 255, 0.12), transparent 28rem),
+    var(--app-bg);
   color: var(--text-primary);
 }
 
-.hot-layout {
+.report-layout {
   width: min(100%, 1120px);
   margin: 0 auto;
   padding: 92px clamp(16px, 4vw, 28px) 56px;
 }
 
-.hot-hero {
+.report-hero {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -146,37 +402,60 @@ watch(featuredSections, (sections) => {
   margin-bottom: 22px;
 }
 
-.hero-copy {
-  max-width: 720px;
+.eyebrow,
+.section-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 850;
+  letter-spacing: 0.08em;
 }
 
-.hot-hero h1 {
-  margin: 0;
-  font-size: clamp(28px, 4vw, 42px);
-  line-height: 1.12;
+.report-hero h1 {
+  margin: 7px 0 0;
+  font-size: clamp(30px, 4vw, 46px);
+  line-height: 1.08;
 }
 
-.daily-card p,
-.daily-card-link p {
+.report-hero p {
+  margin: 10px 0 0;
   color: var(--text-secondary);
 }
 
-.refresh-button {
+.hero-actions,
+.refresh-button,
+.source-link {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: var(--accent-text);
+}
+
+.hero-actions {
+  gap: 10px;
+}
+
+.refresh-button,
+.source-link {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 14px;
+  font-weight: 750;
   text-decoration: none;
 }
 
+.source-link {
+  color: var(--text-secondary);
+  background: var(--control-bg);
+  border: 1px solid var(--card-border);
+}
+
 .refresh-button {
-  height: 38px;
-  padding: 0 14px;
+  color: var(--accent-text);
   border: 1px solid var(--accent-border);
-  border-radius: 14px;
   background: var(--accent-soft);
   cursor: pointer;
-  font-weight: 750;
 }
 
 .refresh-button:disabled {
@@ -184,8 +463,104 @@ watch(featuredSections, (sections) => {
   opacity: 0.72;
 }
 
+.report-kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.report-kind {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 2px 10px;
+  min-height: 62px;
+  padding: 11px 14px;
+  color: var(--text-secondary);
+  text-align: left;
+  background: var(--control-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 16px;
+  cursor: pointer;
+  transition: color 180ms ease, background 180ms ease, border-color 180ms ease;
+}
+
+.report-kind svg {
+  grid-row: 1 / span 2;
+}
+
+.report-kind span {
+  font-weight: 850;
+}
+
+.report-kind small {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.report-kind:hover,
+.report-kind.active {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.report-kind.active small {
+  color: var(--accent-text);
+  opacity: 0.76;
+}
+
+.report-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 14px 0;
+  padding: 10px 12px;
+  background: var(--control-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+}
+
+.report-toolbar label {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.report-toolbar label > span {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.report-toolbar select {
+  min-width: 0;
+  max-width: 560px;
+  height: 32px;
+  padding: 0 34px 0 10px;
+  color: var(--text-primary);
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+}
+
+.report-toolbar > a {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 750;
+  text-decoration: none;
+}
+
 .state-card,
-.daily-card {
+.report-cover {
   background: var(--card-bg);
   border: 1px solid var(--card-border);
   border-radius: 22px;
@@ -205,22 +580,38 @@ watch(featuredSections, (sections) => {
   color: #dc2626;
 }
 
-.daily-card {
-  padding: clamp(22px, 4vw, 34px);
+.report-cover {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(24px, 4vw, 38px);
 }
 
-.daily-meta {
+.report-cover::after {
+  content: '';
+  position: absolute;
+  top: -80px;
+  right: -60px;
+  width: 230px;
+  height: 230px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  filter: blur(4px);
+  pointer-events: none;
+}
+
+.cover-meta {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
-}
-
-.daily-meta {
-  gap: 10px;
+  gap: 9px;
+  flex-wrap: wrap;
   color: var(--accent-text);
+  font-size: 13px;
   font-weight: 800;
 }
 
-.daily-icon {
+.cover-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -230,43 +621,141 @@ watch(featuredSections, (sections) => {
   background: var(--accent-soft);
 }
 
-.daily-card h2 {
-  margin: 18px 0 0;
-  max-width: 860px;
-  font-size: clamp(26px, 4vw, 40px);
+.meta-separator {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+}
+
+.report-cover h2 {
+  position: relative;
+  z-index: 1;
+  margin: 20px 0 0;
+  max-width: 900px;
+  font-size: clamp(26px, 4vw, 42px);
   line-height: 1.16;
 }
 
-.daily-card p {
+.report-cover p {
+  position: relative;
+  z-index: 1;
   margin: 14px 0 0;
-  max-width: 900px;
+  max-width: 920px;
+  color: var(--text-secondary);
+  line-height: 1.7;
 }
 
-.section-browser {
-  margin-top: 14px;
+.report-section {
+  margin-top: 30px;
 }
 
-.section-tabs {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
+.section-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
   margin-bottom: 14px;
 }
 
+.section-heading h2 {
+  margin: 5px 0 0;
+  font-size: clamp(21px, 3vw, 28px);
+  line-height: 1.2;
+}
+
+.section-heading > span {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.highlight-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.highlight-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 238px;
+  padding: 20px;
+  color: var(--text-primary);
+  text-decoration: none;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 20px;
+  box-shadow: var(--card-shadow);
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.highlight-card:hover,
+.article-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--card-shadow-hover);
+}
+
+.highlight-index {
+  margin-bottom: 23px;
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 850;
+  letter-spacing: 0.12em;
+}
+
+.highlight-card strong,
+.article-card strong {
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+.highlight-card p,
+.article-card p {
+  margin: 9px 0 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.highlight-card .item-source,
+.article-card .item-source {
+  margin-top: auto;
+  padding-top: 17px;
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.section-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.section-tabs::-webkit-scrollbar {
+  display: none;
+}
+
 .section-tab {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 44px;
+  gap: 9px;
+  min-height: 42px;
   padding: 0 14px;
-  border: 1px solid var(--card-border);
-  border-radius: 16px;
   color: var(--text-secondary);
   background: var(--control-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
   cursor: pointer;
   font-weight: 750;
-  transition: color 180ms ease, background 180ms ease, border-color 180ms ease;
 }
 
 .section-tab:hover,
@@ -280,87 +769,128 @@ watch(featuredSections, (sections) => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 26px;
-  height: 24px;
-  padding: 0 8px;
+  min-width: 23px;
+  height: 22px;
+  padding: 0 7px;
   border-radius: 999px;
   background: var(--card-bg);
-  font-size: 12px;
+  font-size: 11px;
 }
 
-.section-panel {
-  padding: 0;
+.section-summary {
+  margin: 0 0 12px;
+  padding: 13px 15px;
+  color: var(--text-secondary);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 14px;
 }
 
-.daily-grid {
+.article-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
-  margin-top: 14px;
 }
 
-.daily-card-link {
+.article-card {
   display: flex;
   flex-direction: column;
-  min-height: 260px;
-  padding: 18px;
+  min-height: 240px;
+  padding: 19px;
   color: var(--text-primary);
   text-decoration: none;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
   border-radius: 18px;
   box-shadow: var(--card-shadow);
+  transition: transform 180ms ease, box-shadow 180ms ease;
 }
 
-.daily-card-link strong,
-.daily-card-link .source-name {
-  display: block;
-}
-
-.daily-card-head {
+.article-topline {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 16px;
+  gap: 12px;
+  margin-bottom: 15px;
+}
+
+.article-topline time {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .category-pill {
   display: inline-flex;
   align-items: center;
-  height: 26px;
-  padding: 0 10px;
+  min-height: 25px;
+  padding: 0 9px;
   border-radius: 999px;
   color: var(--accent-text);
   background: var(--accent-soft);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
 }
 
-.daily-card-link strong {
-  line-height: 1.35;
-  font-size: 18px;
-}
-
-.daily-card-link p {
-  margin: 8px 0 0;
-  display: -webkit-box;
+.flash-list {
   overflow: hidden;
-  -webkit-line-clamp: 4;
-  -webkit-box-orient: vertical;
-  color: var(--text-secondary);
-  font-size: 14px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 18px;
+  box-shadow: var(--card-shadow);
 }
 
-.daily-card-link .source-name {
-  display: inline-flex;
+.flash-row {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) minmax(120px, auto) 16px;
   align-items: center;
-  gap: 8px;
-  margin-top: auto;
-  padding-top: 16px;
-  color: var(--accent-text);
+  gap: 14px;
+  min-height: 58px;
+  padding: 12px 18px;
+  color: var(--text-primary);
+  text-decoration: none;
+  border-bottom: 1px solid var(--card-border);
+  transition: background 180ms ease;
+}
+
+.flash-row:last-child {
+  border-bottom: 0;
+}
+
+.flash-row:hover {
+  background: var(--card-bg-hover);
+}
+
+.flash-row time,
+.flash-row > span {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.flash-row strong {
   font-size: 14px;
+  line-height: 1.45;
+}
+
+.flash-row svg {
+  color: var(--text-muted);
+}
+
+.attribution {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  margin-top: 28px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.attribution a {
+  color: var(--accent-text);
   font-weight: 750;
+  text-decoration: none;
 }
 
 .spinning {
@@ -373,24 +903,67 @@ watch(featuredSections, (sections) => {
   }
 }
 
-@media (max-width: 900px) {
-  .daily-grid {
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+@media (max-width: 820px) {
+  .highlight-grid,
+  .article-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .highlight-card,
+  .article-card {
+    min-height: 0;
   }
 }
 
 @media (max-width: 640px) {
-  .hot-layout {
+  .report-layout {
     padding-top: 78px;
   }
 
-  .hot-hero {
+  .report-hero {
     align-items: flex-start;
     flex-direction: column;
   }
 
-  .daily-card-link {
-    min-height: 0;
+  .hero-actions {
+    width: 100%;
+  }
+
+  .source-link,
+  .refresh-button {
+    justify-content: center;
+    flex: 1;
+  }
+
+  .report-kinds {
+    grid-template-columns: 1fr;
+  }
+
+  .report-kind {
+    min-height: 54px;
+  }
+
+  .report-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .report-toolbar label {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .report-toolbar select {
+    width: 100%;
+    max-width: none;
+  }
+
+  .flash-row {
+    grid-template-columns: 46px minmax(0, 1fr) 16px;
+  }
+
+  .flash-row > span {
+    display: none;
   }
 }
 </style>

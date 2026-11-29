@@ -25,14 +25,14 @@ const navItems = [
   },
   {
     to: '/aihot',
-    name: 'aihot-daily',
-    label: 'AI 日报',
+    name: 'aihot-reports',
+    label: 'AI 报告',
     icon: Newspaper
   },
   {
     to: '/ainews',
-    name: 'ainews',
-    label: 'AI 动态',
+    name: 'ai-hot',
+    label: 'AI 热榜',
     icon: Flame
   }
 ]
